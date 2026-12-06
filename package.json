@@ -1,0 +1,52 @@
+{
+  "name": "tu-you-qi-biao",
+  "version": "0.1.0",
+  "description": "Windows 表情包管理、下载和分享工具",
+  "author": "xiaosunsun1104",
+  "private": true,
+  "main": "src/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "io.github.xiaosunsun1104.tuyouqibiao",
+    "productName": "图有其表",
+    "asar": true,
+    "artifactName": "TuYouQiBiao-${version}-Windows-${arch}.${ext}",
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "signExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerLanguages": [
+        "zh_CN",
+        "en_US"
+      ],
+      "createDesktopShortcut": true,
+      "artifactName": "TuYouQiBiao-${version}-Windows-x64-Setup.${ext}"
+    },
+    "directories": {
+      "output": "dist"
+    }
+  }
+}

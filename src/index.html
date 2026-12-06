@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' sticker: data:; style-src 'self'; script-src 'self'; connect-src sticker:">
+  <title>图有其表</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="renderer.js" defer></script>
+</head>
+<body>
+  <header class="titlebar">
+    <img src="../assets/drag.png" alt="" width="22" height="22">
+    <span>图有其表</span>
+  </header>
+  <main>
+    <section class="library" aria-labelledby="library-title">
+      <div class="heading">
+        <div>
+          <h1 id="library-title">表情包库</h1>
+          <p id="library-count"></p>
+        </div>
+        <button type="button" id="choose" class="primary"><span aria-hidden="true">＋</span> 导入图片</button>
+      </div>
+      <div class="tools">
+        <label class="search">
+          <span class="glass" aria-hidden="true"></span>
+          <input type="search" id="search" placeholder="搜索表情包" aria-label="搜索表情包">
+        </label>
+        <button type="button" id="open-link" class="secondary">从链接导入</button>
+      </div>
+      <nav class="filters" aria-label="筛选表情包">
+        <button type="button" data-filter="all" aria-pressed="true">全部</button>
+        <button type="button" data-filter="favorite" aria-pressed="false">收藏</button>
+        <button type="button" data-filter="animated" aria-pressed="false">动图</button>
+        <button type="button" data-filter="static" aria-pressed="false">静态图</button>
+      </nav>
+      <div id="cards" class="cards" aria-label="表情包列表"></div>
+      <p class="empty" id="empty" hidden></p>
+      <div class="drop-guide"><span aria-hidden="true">↓</span> 也可以把图片拖到这里</div>
+    </section>
+    <aside class="details" aria-labelledby="preview-title">
+      <h2 id="preview-title">预览与分享</h2>
+      <p class="empty aside-empty" id="preview-empty">选择一个表情包，查看预览和分享选项。</p>
+      <div id="selection" hidden>
+        <div class="stage">
+          <span id="format" class="format"></span>
+          <button type="button" id="favorite" class="favorite" aria-label="收藏" aria-pressed="false"></button>
+          <img id="preview" alt="" draggable="true" crossorigin="anonymous">
+          <p id="preview-error" hidden>图片预览加载失败，仍可下载原文件。</p>
+        </div>
+        <div class="file-meta">
+          <div>
+            <h3 id="file-name"></h3>
+            <p id="file-info"></p>
+          </div>
+          <button type="button" id="remove" class="quiet">移除</button>
+        </div>
+        <div class="share-actions">
+          <button type="button" id="copy" class="primary"></button>
+          <button type="button" id="save" class="secondary"><span aria-hidden="true">↓</span> 下载原图</button>
+        </div>
+        <div class="platform-guide">
+          <div class="platforms" aria-label="分享方式">
+            <button type="button" data-platform="qq" aria-pressed="true">QQ</button>
+            <button type="button" data-platform="wechat" aria-pressed="false">微信</button>
+            <button type="button" data-platform="douyin" aria-pressed="false">抖音</button>
+            <button type="button" data-platform="other" aria-pressed="false">其他</button>
+          </div>
+          <p id="platform-hint"></p>
+          <button type="button" id="show-file" class="text-button">在文件夹中查看</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+  <div id="drop-overlay" aria-hidden="true" hidden><div>松手即可导入图片</div></div>
+  <div class="status" id="status" role="status" hidden></div>
+  <dialog id="link-dialog">
+    <form id="link-form">
+      <h2>从链接导入</h2>
+      <label for="link">图片直链</label>
+      <input id="link" type="url" placeholder="https://example.com/sticker.gif" required>
+      <p class="input-help">支持 PNG、JPG、GIF、WebP、BMP，单图最高 32 MB。</p>
+      <p id="link-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="cancel-link" class="secondary">取消</button>
+        <button type="submit" id="submit-link" class="primary">下载并导入</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
