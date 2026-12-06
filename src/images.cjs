@@ -96,7 +96,7 @@ async function readImageFile(file) {
   }
 }
 
-async function readImageUrl(value) {
+async function readImageUrl(value, fetchImage = fetch) {
   let url;
   try {
     url = new URL(String(value).trim());
@@ -105,7 +105,7 @@ async function readImageUrl(value) {
     throw new Error('请输入以 http:// 或 https:// 开头的图片直链。');
   }
   try {
-    const response = await fetch(url, {
+    const response = await fetchImage(url, {
       headers: { Accept: 'image/png,image/jpeg,image/gif,image/webp,image/bmp,*/*;q=0.1' },
       signal: AbortSignal.timeout(25000),
     });
@@ -124,7 +124,7 @@ async function readImageUrl(value) {
       if (total > MAX_BYTES) throw new Error(SIZE_ERROR);
       chunks.push(chunk);
     }
-    const segment = path.posix.basename(new URL(response.url).pathname) || '网络图片';
+    const segment = path.posix.basename(new URL(response.url || url.href).pathname) || '网络图片';
     let name = segment;
     try { name = decodeURIComponent(segment); } catch {}
     return { bytes: Buffer.concat(chunks, total), name };

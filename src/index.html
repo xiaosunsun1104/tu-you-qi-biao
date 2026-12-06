@@ -3,24 +3,55 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' sticker: data:; style-src 'self'; script-src 'self'; connect-src sticker:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' sticker: data:; media-src blob:; style-src 'self'; script-src 'self'; connect-src sticker:">
   <title>图有其表</title>
   <link rel="stylesheet" href="style.css">
   <script src="renderer.js" defer></script>
+  <script src="capture-ui.js" defer></script>
 </head>
 <body>
   <header class="titlebar">
     <img src="../assets/drag.png" alt="" width="22" height="22">
     <span>图有其表</span>
   </header>
+  <section class="sources" aria-label="从聊天提取表情包">
+    <div class="source-heading">
+      <h1>聊天表情包提取</h1>
+      <button type="button" id="capture-any" class="secondary">圈选任意窗口</button>
+    </div>
+    <div class="source-cards">
+      <article class="source-card">
+        <h2>QQ</h2>
+        <p>读取 Windows QQ 已缓存的聊天表情、相关表情和收藏表情。</p>
+        <div>
+          <button type="button" id="scan-qq" class="primary">提取 QQ 缓存</button>
+          <button type="button" id="choose-qq" class="text-button">选目录</button>
+        </div>
+      </article>
+      <article class="source-card">
+        <h2>微信</h2>
+        <p>复制聊天里的图片后提取；无法复制的动图可圈选录成 GIF。</p>
+        <div>
+          <button type="button" id="capture-wx" class="primary">圈选微信窗口</button>
+          <button type="button" id="clipboard-wx" class="text-button">提取剪贴板</button>
+          <button type="button" id="cache-wx" class="text-button">查找缓存</button>
+        </div>
+      </article>
+      <article class="source-card">
+        <h2>抖音</h2>
+        <p>打开抖音网页版私信，右键或点选聊天中已加载的表情图。</p>
+        <div><button type="button" id="open-douyin" class="primary">打开抖音私信</button></div>
+      </article>
+    </div>
+  </section>
   <main>
     <section class="library" aria-labelledby="library-title">
       <div class="heading">
         <div>
-          <h1 id="library-title">表情包库</h1>
+          <h2 id="library-title">提取结果</h2>
           <p id="library-count"></p>
         </div>
-        <button type="button" id="choose" class="primary"><span aria-hidden="true">＋</span> 导入图片</button>
+        <button type="button" id="export" class="primary">批量下载</button>
       </div>
       <div class="tools">
         <label class="search">
@@ -28,20 +59,23 @@
           <input type="search" id="search" placeholder="搜索表情包" aria-label="搜索表情包">
         </label>
         <button type="button" id="open-link" class="secondary">从链接导入</button>
+        <button type="button" id="choose" class="secondary">导入文件</button>
       </div>
       <nav class="filters" aria-label="筛选表情包">
         <button type="button" data-filter="all" aria-pressed="true">全部</button>
         <button type="button" data-filter="favorite" aria-pressed="false">收藏</button>
         <button type="button" data-filter="animated" aria-pressed="false">动图</button>
         <button type="button" data-filter="static" aria-pressed="false">静态图</button>
+        <select id="source-filter" aria-label="按来源筛选">
+          <option value="">全部来源</option>
+        </select>
       </nav>
       <div id="cards" class="cards" aria-label="表情包列表"></div>
       <p class="empty" id="empty" hidden></p>
-      <div class="drop-guide"><span aria-hidden="true">↓</span> 也可以把图片拖到这里</div>
     </section>
     <aside class="details" aria-labelledby="preview-title">
-      <h2 id="preview-title">预览与分享</h2>
-      <p class="empty aside-empty" id="preview-empty">选择一个表情包，查看预览和分享选项。</p>
+      <h2 id="preview-title">预览与下载</h2>
+      <p class="empty aside-empty" id="preview-empty">从提取结果中选一张表情，查看预览或下载。</p>
       <div id="selection" hidden>
         <div class="stage">
           <span id="format" class="format"></span>
@@ -60,14 +94,7 @@
           <button type="button" id="copy" class="primary"></button>
           <button type="button" id="save" class="secondary"><span aria-hidden="true">↓</span> 下载原图</button>
         </div>
-        <div class="platform-guide">
-          <div class="platforms" aria-label="分享方式">
-            <button type="button" data-platform="qq" aria-pressed="true">QQ</button>
-            <button type="button" data-platform="wechat" aria-pressed="false">微信</button>
-            <button type="button" data-platform="douyin" aria-pressed="false">抖音</button>
-            <button type="button" data-platform="other" aria-pressed="false">其他</button>
-          </div>
-          <p id="platform-hint"></p>
+        <div class="file-actions">
           <button type="button" id="show-file" class="text-button">在文件夹中查看</button>
         </div>
       </div>
@@ -87,6 +114,36 @@
         <button type="submit" id="submit-link" class="primary">下载并导入</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="capture-dialog">
+    <div class="capture-heading">
+      <div>
+        <h2 id="capture-title">圈选窗口中的表情</h2>
+        <p class="input-help">保持目标窗口打开，然后在预览上拖出一个矩形。截图和录制只保存圈选区域。</p>
+      </div>
+      <button type="button" id="capture-close" class="secondary">关闭</button>
+    </div>
+    <div class="capture-controls">
+      <select id="capture-source" aria-label="选择要捕获的窗口"></select>
+      <button type="button" id="capture-refresh" class="secondary">刷新窗口</button>
+      <button type="button" id="capture-start" class="primary">显示预览</button>
+    </div>
+    <p id="capture-info" role="status"></p>
+    <div id="capture-stage" hidden>
+      <video id="capture-video" autoplay muted playsinline></video>
+      <canvas id="capture-selection" aria-label="拖动圈选表情区域"></canvas>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" id="capture-still" class="secondary" disabled>保存 PNG</button>
+      <label class="capture-duration">录制时长
+        <select id="capture-duration" aria-label="录制时长">
+          <option value="2">2 秒</option>
+          <option value="3" selected>3 秒</option>
+          <option value="4">4 秒</option>
+        </select>
+      </label>
+      <button type="button" id="capture-record" class="primary" disabled>录制 GIF</button>
+    </div>
   </dialog>
 </body>
 </html>

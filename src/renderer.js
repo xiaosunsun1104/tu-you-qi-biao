@@ -9,7 +9,6 @@ const formatSize = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
 let items = [];
 let selectedId;
 let filter = 'all';
-let platform = 'qq';
 let statusTimer;
 let dragDepth = 0;
 
@@ -42,16 +41,21 @@ function selected() {
   return items.find(item => item.id === selectedId);
 }
 
-function renderCards() {
+function matchingItems() {
   const query = $('#search').value.trim().toLocaleLowerCase('zh-CN');
-  const matching = items.filter(item => {
+  const source = $('#source-filter').value;
+  return items.filter(item => {
     if (!item.name.toLocaleLowerCase('zh-CN').includes(query)) return false;
+    if (source && !item.sources?.includes(source)) return false;
     if (filter === 'favorite') return item.favorite;
     if (filter === 'animated') return item.animated;
     if (filter === 'static') return !item.animated;
     return true;
   });
+}
 
+function renderCards() {
+  const matching = matchingItems();
   const active = document.activeElement?.dataset?.item;
   const cards = matching.map(item => {
     const card = document.createElement('button');
@@ -95,26 +99,11 @@ function renderCards() {
   $('#cards').replaceChildren(...cards);
   if (active) cards.find(card => card.dataset.item === active)?.focus({ preventScroll: true });
   $('#empty').hidden = cards.length > 0;
-  $('#empty').textContent = items.length ? '没有符合条件的表情包。' : '表情库空空的，导入一些图片吧。';
+  $('#empty').textContent = items.length ? '没有符合条件的表情包。' : '使用上方的平台入口提取聊天表情。';
+  $('#export').disabled = !matching.length;
   $('#library-count').textContent = matching.length === items.length
     ? items.length + ' 个表情包'
     : '显示 ' + matching.length + ' / ' + items.length + ' 个表情包';
-}
-
-function renderGuide() {
-  const item = selected();
-  if (!item) return;
-  const paste = item.animated
-    ? '复制原文件后，试试在聊天框粘贴，或把预览拖进去。'
-    : '复制图片后，在聊天框按 Ctrl+V 粘贴。也可以把预览拖进去。';
-  const fallback = item.animated ? ' 动图播放效果取决于客户端。' : '';
-  const guides = {
-    qq: paste + fallback,
-    wechat: paste + fallback,
-    douyin: '进入私信的图片上传入口，选择下载好的原图。' + (item.animated ? ' 动图格式与播放效果取决于客户端。' : ''),
-    other: paste + ' 若不支持，下载原图后在客户端选择文件。' + fallback,
-  };
-  $('#platform-hint').textContent = guides[platform];
 }
 
 function renderSelection() {
@@ -137,19 +126,23 @@ function renderSelection() {
   const size = item.size >= 1024 * 1024
     ? formatSize.format(item.size / (1024 * 1024)) + ' MB'
     : formatSize.format(item.size / 1024) + ' KB';
-  $('#file-info').textContent = (item.animated ? '动图' : '静态图') + ' · ' + size;
+  $('#file-info').textContent = [item.animated ? '动图' : '静态图', size, ...(item.sources || [])].join(' · ');
   const favorite = $('#favorite');
   favorite.textContent = item.favorite ? '★' : '☆';
   favorite.setAttribute('aria-pressed', String(item.favorite));
   favorite.setAttribute('aria-label', item.favorite ? '取消收藏' : '收藏');
   favorite.title = favorite.getAttribute('aria-label');
   $('#copy').textContent = item.animated ? '复制原文件' : '复制图片';
-  renderGuide();
 }
 
 function update(next, id = selectedId) {
   items = next;
   selectedId = items.some(item => item.id === id) ? id : items[0]?.id;
+  const options = $('#source-filter');
+  const previous = options.value;
+  const sources = [...new Set(items.flatMap(item => item.sources || []))];
+  options.replaceChildren(new Option('全部来源', ''), ...sources.map(source => new Option(source, source)));
+  options.value = sources.includes(previous) ? previous : '';
   renderCards();
   renderSelection();
 }
@@ -158,13 +151,19 @@ function showImport(result) {
   if (!result) return;
   if (result.firstId) {
     $('#search').value = '';
-    $('#search').dispatchEvent(new Event('input'));
+    $('#source-filter').value = '';
     $('[data-filter="all"]').click();
   }
   update(result.items, result.firstId ?? selectedId);
   const summary = [];
-  if (result.added) summary.push('已导入 ' + result.added + ' 张图片');
+  if (result.added) summary.push('已保存到提取结果 ' + result.added + ' 张图片');
   if (result.duplicates) summary.push('已跳过 ' + result.duplicates + ' 张重复图片');
+  if (result.skipped) summary.push('跳过 ' + result.skipped + ' 个无法识别、受保护或不可读取的缓存文件');
+  if (result.source && !result.added && !result.duplicates) {
+    summary.unshift(result.source === 'QQ 缓存'
+      ? '未找到可提取的 QQ 图片。先在 QQ 打开聊天，或选择 QQ 数据目录。'
+      : '没有能直接读取的微信缓存图片。可以复制聊天图片，或圈选窗口录制。');
+  }
   summary.push(...result.failures.slice(0, 3));
   if (result.failures.length > 3) summary.push('另有 ' + (result.failures.length - 3) + ' 张无法导入');
   if (summary.length) announce(summary.join('\n'), result.failures.length > 0);
@@ -181,7 +180,23 @@ function pngForClipboard() {
 }
 
 $('#choose').addEventListener('click', event => perform(event.currentTarget, async () => showImport(await call('choose'))));
+$('#scan-qq').addEventListener('click', event => perform(event.currentTarget, async () => showImport(await call('cache', 'qq', false))));
+$('#choose-qq').addEventListener('click', event => perform(event.currentTarget, async () => showImport(await call('cache', 'qq', true))));
+$('#cache-wx').addEventListener('click', event => perform(event.currentTarget, async () => showImport(await call('cache', 'wechat', false))));
+$('#clipboard-wx').addEventListener('click', event => perform(event.currentTarget, async () => showImport(await call('fromClipboard'))));
+$('#open-douyin').addEventListener('click', event => perform(event.currentTarget, () => call('openDouyin')));
+api.onExtract(showImport);
 $('#search').addEventListener('input', renderCards);
+$('#source-filter').addEventListener('change', renderCards);
+$('#export').addEventListener('click', event => perform(event.currentTarget, async () => {
+  const result = await call('export', matchingItems().map(item => item.id));
+  if (result) {
+    let message = '已下载 ' + result.saved + ' 张图片至\n' + result.destination;
+    if (result.failed) message += '\n有 ' + result.failed + ' 张图片未能写入。';
+    announce(message, Boolean(result.failed));
+  }
+  queueMicrotask(renderCards);
+}));
 $('#cards').addEventListener('click', event => {
   const card = event.target.closest('[data-item]');
   if (!card) return;
@@ -194,13 +209,6 @@ for (const button of $$('[data-filter]')) {
     filter = button.dataset.filter;
     for (const option of $$('[data-filter]')) option.setAttribute('aria-pressed', String(option === button));
     renderCards();
-  });
-}
-for (const button of $$('[data-platform]')) {
-  button.addEventListener('click', () => {
-    platform = button.dataset.platform;
-    for (const option of $$('[data-platform]')) option.setAttribute('aria-pressed', String(option === button));
-    renderGuide();
   });
 }
 

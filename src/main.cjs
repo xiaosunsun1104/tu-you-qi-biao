@@ -1,27 +1,36 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, net, protocol, session, shell } = require('electron');
 const electron = require('electron');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
+const { fileURLToPath, pathToFileURL } = require('node:url');
 const { Library } = require('./library.cjs');
-const { readImageFile, readImageUrl } = require('./images.cjs');
+const { inspectImage, readImageFile, readImageUrl, MAX_BYTES } = require('./images.cjs');
+const { cacheFiles } = require('./cache.cjs');
+const { encodeCapture } = require('./capture.cjs');
+const { openDouyin } = require('./douyin.cjs');
 
 const assets = path.join(__dirname, '..', 'assets');
-const starters = ['小心心.png', '打个招呼.gif', '收到.png', '好耶.png'];
 let window;
 let library;
 let queue = Promise.resolve();
+let douyinWindow;
+let captureSource;
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'sticker', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
 ]);
+
+function inQueue(handler) {
+  const result = queue.then(handler);
+  queue = result.catch(() => {});
+  return result;
+}
 
 function invoke(name, handler) {
   ipcMain.handle(name, (event, ...args) => {
     if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame) {
       return { ok: false, error: '操作来源无效。' };
     }
-    const result = queue.then(() => handler(...args));
-    queue = result.catch(() => {});
+    const result = inQueue(() => handler(...args));
     return result.then(value => ({ ok: true, value }), error => ({
       ok: false,
       error: error.code ? '无法访问文件，请检查路径和权限。' : error.message || '操作失败，请重试。',
@@ -29,14 +38,14 @@ function invoke(name, handler) {
   });
 }
 
-async function importFiles(paths) {
+async function importFiles(paths, source) {
   let added = 0;
   let duplicates = 0;
   let firstId;
   const failures = [];
   for (const file of paths) {
     try {
-      const item = await library.add(await readImageFile(file), path.basename(file));
+      const item = await library.add(await readImageFile(file), path.basename(file), { source });
       if (item.duplicate) duplicates++;
       else added++;
       firstId ??= item.id;
@@ -45,6 +54,42 @@ async function importFiles(paths) {
     }
   }
   return { items: library.list(), added, duplicates, failures, firstId };
+}
+
+async function saveExtraction(bytes, name, source) {
+  const { id, duplicate } = await library.add(bytes, name, { source });
+  return {
+    items: library.list(), added: duplicate ? 0 : 1, duplicates: duplicate ? 1 : 0, failures: [], firstId: id,
+  };
+}
+
+async function clipboardExtraction() {
+  const allowed = [
+    'image/gif', 'image/webp', 'image/png', 'image/jpeg',
+    'electron application/osclipboard;format=GIF',
+    'electron application/osclipboard;format=image/gif',
+    'electron application/osclipboard;format=PNG',
+    'electron application/osclipboard;format=image/png',
+  ];
+  for (const item of await clipboard.read()) {
+    if (item.types.includes('text/uri-list')) {
+      const list = await item.getType('text/uri-list');
+      const files = (await list.text()).split(/\r?\n/).filter(line => line.startsWith('file://')).map(uri => fileURLToPath(uri));
+      if (files.length) {
+        const imported = await importFiles(files, '微信文件');
+        if (imported.added || imported.duplicates) return imported;
+      }
+    }
+    for (const type of allowed) {
+      if (!item.types.includes(type)) continue;
+      const blob = await item.getType(type);
+      if (!(blob instanceof Blob) || blob.size > MAX_BYTES) continue;
+      const bytes = Buffer.from(await blob.arrayBuffer());
+      try { inspectImage(bytes); } catch { continue; }
+      return saveExtraction(bytes, '微信表情', '微信剪贴板');
+    }
+  }
+  throw new Error('剪贴板中没有可识别的图片。若微信无法复制表情图，请使用圈选录制。');
 }
 
 function registerActions() {
@@ -64,6 +109,59 @@ function registerActions() {
     return {
       items: library.list(), added: duplicate ? 0 : 1, duplicates: duplicate ? 1 : 0, failures: [], firstId: id,
     };
+  });
+  invoke('extract:cache', async (platform, chooseFolder) => {
+    if (!['qq', 'wechat'].includes(platform)) throw new Error('无法识别平台。');
+    let roots;
+    if (chooseFolder) {
+      const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+        title: '选择平台的数据目录或表情缓存目录',
+        properties: ['openDirectory'],
+      });
+      if (canceled) return undefined;
+      roots = filePaths;
+    } else {
+      const names = platform === 'qq' ? ['Tencent Files'] : ['xwechat_files', 'WeChat Files'];
+      roots = [app.getPath('documents'), app.getPath('home')].flatMap(root => names.map(name => path.join(root, name)));
+    }
+    const label = platform === 'qq' ? 'QQ 缓存' : '微信缓存';
+    const result = await library.addBatch(cacheFiles(platform, roots), label);
+    return { ...result, failures: [], source: label };
+  });
+  invoke('extract:clipboard', clipboardExtraction);
+  invoke('extract:douyin', () => {
+    if (!douyinWindow || douyinWindow.isDestroyed()) {
+      douyinWindow = openDouyin((bytes, name) => inQueue(async () => {
+        const result = await saveExtraction(bytes, name, '抖音网页');
+        if (!window.isDestroyed()) window.webContents.send('extract:received', result);
+      }));
+    } else douyinWindow.focus();
+  });
+  invoke('capture:sources', async () => {
+    const sources = await desktopCapturer.getSources({
+      types: ['window', 'screen'],
+      thumbnailSize: { width: 0, height: 0 },
+    });
+    return sources.filter(source => source.name !== window.getTitle()).map(source => ({
+      id: source.id, name: source.name,
+    }));
+  });
+  invoke('capture:arm', id => {
+    if (typeof id !== 'string' || !/^(window|screen):[\w:-]+$/.test(id)) {
+      throw new Error('请选择要录制的窗口。');
+    }
+    captureSource = id;
+  });
+  invoke('capture:png', async (png, platform) => {
+    if (typeof png !== 'string' || !png.startsWith('data:image/png;base64,') || png.length > 22 * 1024 * 1024) {
+      throw new Error('截图无效，请重新圈选。');
+    }
+    const label = platform === 'wechat' ? '微信截图' : '窗口截图';
+    return saveExtraction(Buffer.from(png.slice('data:image/png;base64,'.length), 'base64'), label, label);
+  });
+  invoke('capture:gif', (width, height, frames, platform) => {
+    const label = platform === 'wechat' ? '微信录制' : '窗口录制';
+    return saveExtraction(encodeCapture(width, height, frames), label, label);
   });
   invoke('library:favorite', async id => {
     await library.toggleFavorite(id);
@@ -111,6 +209,15 @@ function registerActions() {
     await library.save(id, target);
     return target;
   });
+  invoke('library:export', async ids => {
+    if (!Array.isArray(ids) || !ids.length) throw new Error('当前没有可以导出的图片。');
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: '选择批量下载的文件夹',
+      defaultPath: app.getPath('downloads'),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (!canceled && filePaths[0]) return library.exportFiles(ids, filePaths[0]);
+  });
   invoke('library:show', id => shell.showItemInFolder(library.location(library.get(id))));
   invoke('library:copy', async (id, thumbnail) => {
     const entry = library.get(id);
@@ -147,8 +254,25 @@ async function start() {
   app.setAppUserModelId('io.github.xiaosunsun1104.tuyouqibiao');
   const profile = app.getPath('userData');
   library = new Library(path.join(profile, 'stickers'));
-  await library.open({ directory: assets, names: starters });
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  await library.open();
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => {
+    callback(contents === window?.webContents && (permission === 'display-capture' || permission === 'media'));
+  });
+  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+    const id = captureSource;
+    captureSource = undefined;
+    if (request.frame !== window?.webContents.mainFrame || !id) return callback({});
+    try {
+      const sources = await desktopCapturer.getSources({
+        types: ['window', 'screen'],
+        thumbnailSize: { width: 0, height: 0 },
+      });
+      const video = sources.find(source => source.id === id);
+      callback(video ? { video } : {});
+    } catch {
+      callback({});
+    }
+  });
   protocol.handle('sticker', async request => {
     const url = new URL(request.url);
     if (url.host !== 'library' || !/^\/[0-9a-f]{64}$/.test(url.pathname)) return new Response(null, { status: 404 });
@@ -171,8 +295,8 @@ async function start() {
   registerActions();
   window = new BrowserWindow({
     title: '图有其表',
-    width: 1170,
-    height: 790,
+    width: 1240,
+    height: 850,
     minWidth: 900,
     minHeight: 640,
     show: false,

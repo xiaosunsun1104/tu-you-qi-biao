@@ -1,7 +1,7 @@
 {
   "name": "tu-you-qi-biao",
-  "version": "0.1.0",
-  "description": "Windows 表情包管理、下载和分享工具",
+  "version": "0.2.0",
+  "description": "从 QQ、微信和抖音聊天提取表情包的 Windows 工具",
   "author": "xiaosunsun1104",
   "private": true,
   "main": "src/main.cjs",
@@ -20,7 +20,8 @@
     "artifactName": "TuYouQiBiao-${version}-Windows-${arch}.${ext}",
     "files": [
       "src/**/*",
-      "assets/**/*",
+      "assets/icon.ico",
+      "assets/drag.png",
       "package.json"
     ],
     "win": {
@@ -48,5 +49,8 @@
     "directories": {
       "output": "dist"
     }
+  },
+  "dependencies": {
+    "gifenc": "1.0.3"
   }
 }
